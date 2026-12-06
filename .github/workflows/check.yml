@@ -1,0 +1,47 @@
+name: check
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  syntax:
+    name: Syntax check (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: [ "3.8", "3.10", "3.12", "3.13" ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Byte-compile (stdlib only)
+        run: python -m py_compile scripts/gen_dashboard.py
+      - name: Verify no third-party imports
+        run: |
+          python - <<'PY'
+          import ast, sys
+          if not hasattr(sys, "stdlib_module_names"):
+              print("Python < 3.10, skip stdlib-only check")
+              sys.exit(0)
+          src = open("scripts/gen_dashboard.py", encoding="utf-8").read()
+          tree = ast.parse(src)
+          mods = set()
+          for n in ast.walk(tree):
+              if isinstance(n, ast.Import):
+                  for a in n.names:
+                      mods.add(a.name.split(".")[0])
+              elif isinstance(n, ast.ImportFrom) and n.module:
+                  mods.add(n.module.split(".")[0])
+          stdlib = set(sys.stdlib_module_names)
+          third = sorted(m for m in mods if m not in stdlib)
+          print("imports:", sorted(mods))
+          if third:
+              print("third-party imports found:", third, file=sys.stderr)
+              sys.exit(1)
+          print("OK: stdlib only")
+          PY
